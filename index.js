@@ -1,157 +1,179 @@
-const express = require('express');
+// ==========================================
+// ПОДКЛЮЧАЕМ БИБЛИОТЕКИ
+// ==========================================
+const TelegramBot = require('node-telegram-bot-api');
 const mysql = require('mysql2');
 
-// 2. НАСТРАИВАЕМ ПРИЛОЖЕНИЕ
-const app = express();
-// --- Важное исправление для POST запросов из браузера ---
-// Без этой строчки данные из ссылки (?name=...&desc=...) не будут доходить
-app.use(express.urlencoded({ extended: true }));
-
-// 3. ПОДКЛЮЧАЕМСЯ К БАЗЕ ДАННЫХ
-// Здесь пароль пустой, потому что в XAMPP по умолчанию у root нет пароля.
-// Если вы ставили пароль, напишите его здесь.
+// ==========================================
+// ПОДКЛЮЧЕНИЕ К БАЗЕ ДАННЫХ (ТА ЖЕ, ЧТО И В ВЕБ-СЕРВЕРЕ)
+// ==========================================
 const connection = mysql.createConnection({
-    host: 'localhost',     // Адрес сервера (ваш компьютер)
-    user: 'root',          // Имя пользователя
-    password: '',          // Пароль (по умолчанию пустая строка)
-    database: 'ChatBotTests' // Имя нашей базы
+    host: 'localhost',      // Адрес сервера
+    user: 'root',           // Имя пользователя
+    password: '',           // Пароль (у вас пустой, как в коде сервера)
+    database: 'chatbottests' // Имя базы из вашего сервера
 });
 
-// Проверяем, всё ли ок с подключением
+// Подключаемся к БД
 connection.connect((err) => {
     if (err) {
-        console.error('Ошибка подключения к БД: ', err.stack);
+        console.error('❌ Ошибка подключения к БД:', err);
         return;
     }
-    console.log('✅ Успешно подключено к БД ChatBotTests');
+    console.log('✅ Подключено к БД ChatBotTests');
 });
 
-// =======================================================
-// 4. ПИШЕМ НАШИ МАРШРУТЫ (РОУТЕРЫ)
-// =======================================================
+// ==========================================
+// НАСТРОЙКИ ТЕЛЕГРАМ БОТА
+// ==========================================
+// ⚠️ ЗАМЕНИТЕ НА ВАШ ТОКЕН!
+const token = '8048096523:AAHrjDCLh1beONNivivmNuhE9teZqCySFYw';
 
-// --- А) ПОЛУЧИТЬ ВСЕ ВЕЩИ (GET /getAllItems) ---
-// Задание 1.d.1
-app.get('/getAllItems', (req, res) => {
-    // SQL запрос: "Выбери всё из таблицы items"
-    const sql = 'SELECT * FROM items';
-    
-    connection.query(sql, (error, results) => {
-        if (error) {
-            // Если ошибка сервера (например, база упала) -> возвращаем null, как просили
-            // В задании 1.e сказано: при неправильных входных параметрах возвращается null.
-            // Ошибка запроса — это и есть проблема на входе/внутри.
-            return res.json(null);
+const bot = new TelegramBot(token, {
+    polling: true,
+    request: {
+        agentOptions: {
+            keepAlive: true,
+            family: 4
         }
-        // Если всё хорошо, отправляем массив объектов. Если массив пуст, отправится [].
-        res.json(results);
+    }
+});
+
+console.log('✅ Бот запущен!');
+
+// ==========================================
+// КОМАНДА /start
+// ==========================================
+bot.onText(/\/start/, (msg) => {
+    const chatId = msg.chat.id;
+    bot.sendMessage(chatId, 
+        '👋 Привет! Я бот для работы с базой данных.\n\n' +
+        '📋 Доступные команды:\n' +
+        '/help - список команд\n' +
+        '/site - сайт Octagon\n' +
+        '/creator - создатель бота\n' +
+        '/randomItem - случайный предмет из БД\n' +
+        '/getItemByID <id> - найти предмет по ID\n' +
+        '/deleteItem <id> - удалить предмет по ID'
+    );
+});
+
+// ==========================================
+// КОМАНДА /help
+// ==========================================
+bot.onText(/\/help/, (msg) => {
+    const chatId = msg.chat.id;
+    bot.sendMessage(chatId,
+        '📋 *Список команд:*\n\n' +
+        '/help - показать этот список\n' +
+        '/site - ссылка на сайт Octagon\n' +
+        '/creator - кто создал бота\n' +
+        '/randomItem - случайный предмет из БД\n' +
+        '/getItemByID 5 - показать предмет с ID 5\n' +
+        '/deleteItem 5 - удалить предмет с ID 5',
+        { parse_mode: 'Markdown' }
+    );
+});
+
+// ==========================================
+// КОМАНДА /site
+// ==========================================
+bot.onText(/\/site/, (msg) => {
+    const chatId = msg.chat.id;
+    bot.sendMessage(chatId, '🌐 *Сайт Octagon:* https://octagon.it', { parse_mode: 'Markdown' });
+});
+
+// ==========================================
+// КОМАНДА /creator
+// ⚠️ ЗАМЕНИТЕ НА ВАШЕ ФИО
+// ==========================================
+bot.onText(/\/creator/, (msg) => {
+    const chatId = msg.chat.id;
+    bot.sendMessage(chatId, '👨‍💻 *Создатель бота:* Литвиненко Егор Александрович', { parse_mode: 'Markdown' });
+});
+
+// ==========================================
+// КОМАНДА /randomItem - случайный предмет
+// Возвращает: (ID) - NAME: DESC
+// ==========================================
+bot.onText(/\/randomItem/, (msg) => {
+    const chatId = msg.chat.id;
+    
+    // В таблице items поле description называется `desc` (с кавычками)
+    connection.query("SELECT * FROM items ORDER BY RAND() LIMIT 1", (err, results) => {
+        if (err) {
+            console.error(err);
+            bot.sendMessage(chatId, '❌ Ошибка при получении данных из БД');
+            return;
+        }
+        
+        if (results.length === 0) {
+            bot.sendMessage(chatId, '📭 В базе данных нет предметов');
+            return;
+        }
+        
+        const item = results[0];
+        // У вас в таблице поле description называется `desc`
+        const description = item.desc || 'нет описания';
+        const message = `🎲 *Случайный предмет:*\n(${item.id}) - ${item.name}: ${description}`;
+        bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
     });
 });
 
-// --- Б) ДОБАВИТЬ ВЕЩЬ (POST /addItem) ---
-// Задание 1.d.2
-app.post('/addItem', (req, res) => {
-    // Берем параметры из ссылки (то, что после ?name=...)
-    // В задании ссылка выглядит так: /addItem?name=TEXT&desc=TEXT2
-    const itemName = req.query.name;
-    const itemDesc = req.query.desc;
-
-    // Валидация (проверка): если name или desc пустые (неправильные параметры)
-    if (!itemName || !itemDesc) {
-        // Пункт 1.e: при неправильных входных параметрах -> null
-        return res.json(null);
-    }
-
-    // SQL запрос на вставку. ? — это "дырки", куда мы безопасно подставим наши значения.
-    const sql = 'INSERT INTO items (name, `desc`) VALUES (?, ?)';
+// ==========================================
+// КОМАНДА /getItemByID - найти по ID
+// Пример: /getItemByID 5
+// Возвращает: (ID) - NAME: DESC
+// ==========================================
+bot.onText(/\/getItemByID (\d+)/, (msg, match) => {
+    const chatId = msg.chat.id;
+    const id = match[1];
     
-    connection.query(sql, [itemName, itemDesc], (error, result) => {
-        if (error) {
-            console.log("Ошибка добавления:", error);
-            return res.json(null);
+    connection.query("SELECT * FROM items WHERE id = ?", [id], (err, results) => {
+        if (err) {
+            bot.sendMessage(chatId, '❌ Ошибка БД');
+            return;
         }
-        // Если добавили успешно, то по заданию 1.e нужно вернуть обновленный объект.
-        // Но задача обновить объект — это для updateItem. Для addItem обычно возвращают новый id.
-        // Однако, условие для addItem не конкретизирует возврат, просто "возвращает null при ошибке".
-        // Логично вернуть только что созданную запись.
-        const newItem = { id: result.insertId, name: itemName, desc: itemDesc };
-        res.json(newItem);
+        
+        if (results.length === 0) {
+            bot.sendMessage(chatId, `❌ Предмет с ID ${id} не найден`);
+            return;
+        }
+        
+        const item = results[0];
+        const description = item.desc || 'нет описания';
+        const message = `🔍 *Найден предмет:*\n(${item.id}) - ${item.name}: ${description}`;
+        bot.sendMessage(chatId, message, { parse_mode: 'Markdown' });
     });
 });
 
-// --- В) УДАЛИТЬ ВЕЩЬ (POST /deleteItem) ---
-// Задание 1.d.3
-app.post('/deleteItem', (req, res) => {
-    // Получаем id из ссылки (req.query, потому что параметры в URL)
-    const itemId = req.query.id;
-
-    // Проверяем: если id нет или это не число
-    if (!itemId || isNaN(itemId)) {
-        return res.json(null); // Пункт 1.e: неправильные параметры
-    }
-
-    // Сначала проверим, существует ли такой id, чтобы вернуть {} если нет
-    const findSql = 'SELECT * FROM items WHERE id = ?';
-    connection.query(findSql, [itemId], (findErr, findResult) => {
-        if (findErr) {
-            return res.json(null);
+// ==========================================
+// КОМАНДА /deleteItem - удалить по ID
+// Пример: /deleteItem 5
+// ==========================================
+bot.onText(/\/deleteItem (\d+)/, (msg, match) => {
+    const chatId = msg.chat.id;
+    const id = match[1];
+    
+    // Сначала проверяем, существует ли предмет
+    connection.query("SELECT * FROM items WHERE id = ?", [id], (err, results) => {
+        if (err) {
+            bot.sendMessage(chatId, '❌ Ошибка БД');
+            return;
         }
-        // Если объекта не нашлось -> пустой объект {}
-        if (findResult.length === 0) {
-            return res.json({});
+        
+        if (results.length === 0) {
+            bot.sendMessage(chatId, `❌ Ошибка: предмет с ID ${id} не существует`);
+            return;
         }
-
-        // Если нашли, то удаляем
-        const deleteSql = 'DELETE FROM items WHERE id = ?';
-        connection.query(deleteSql, [itemId], (deleteErr) => {
-            if (deleteErr) {
-                return res.json(null);
+        
+        // Если существует — удаляем
+        connection.query("DELETE FROM items WHERE id = ?", [id], (err2) => {
+            if (err2) {
+                bot.sendMessage(chatId, '❌ Ошибка при удалении');
+                return;
             }
-            // Успешно удалили. Возвращаем объект, который удалили (по аналогии с update)
-            // Или можно вернуть { success: true }. Но следуя логике, возвращаем старый объект.
-            res.json(findResult[0]);
+            bot.sendMessage(chatId, `✅ Удачно! Предмет с ID ${id} удалён`);
         });
     });
-});
-
-// --- Г) ОБНОВИТЬ ВЕЩЬ (POST /updateItem) ---
-// Задание 1.d.4
-app.post('/updateItem', (req, res) => {
-    const itemId = req.query.id;
-    const newName = req.query.name;
-    const newDesc = req.query.desc;
-
-    // Проверка: если нет id, или нет name/desc, или id не число
-    if (!itemId || isNaN(itemId) || !newName || !newDesc) {
-        return res.json(null);
-    }
-
-    // Сначала находим старую запись, чтобы вернуть обновленный объект позже
-    const findSql = 'SELECT * FROM items WHERE id = ?';
-    connection.query(findSql, [itemId], (findErr, findResult) => {
-        if (findErr) {
-            return res.json(null);
-        }
-        // Если объекта не нашлось -> пустой объект {}
-        if (findResult.length === 0) {
-            return res.json({});
-        }
-
-        // Обновляем запись
-        const updateSql = 'UPDATE items SET name = ?, `desc` = ? WHERE id = ?';
-        connection.query(updateSql, [newName, newDesc, itemId], (updateErr) => {
-            if (updateErr) {
-                return res.json(null);
-            }
-            // Обновленный объект: старый id + новые имя и описание
-            const updatedItem = { id: parseInt(itemId), name: newName, desc: newDesc };
-            res.json(updatedItem);
-        });
-    });
-});
-
-// 5. ЗАПУСКАЕМ СЕРВЕР
-const PORT = 3000;
-app.listen(PORT, () => {
-    console.log(`🚀 Сервер запущен! Откройте браузер и введите http://localhost:${PORT}/getAllItems`);
 });
